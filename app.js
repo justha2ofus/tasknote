@@ -194,10 +194,11 @@ function render(){
   if(!items.length) h='<div class="empty">この日の予定はありません</div>';
   if(hn) h='<div class="holname">'+esc(hn)+'</div>'+h;
   if(timed.length){if(untimed.length)h+='<div class="lbl">時間順</div>';h+=timed.map(x=>cardHtml(x.t,{virtual:x.v})).join('');}
-  if(untimed.length){
-    const carried=untimed.filter(x=>x.t.carryOf), rest=untimed.filter(x=>!x.t.carryOf);
-    h+='<div class="lbl">時間指定なし</div>'+carried.map(x=>cardHtml(x.t,{})).join('');
-    if(rest.length) h+='<div class="sortable" id="untimedList">'+rest.map(x=>cardHtml(x.t,{virtual:x.v,sortable:!x.v})).join('')+'</div>';
+  {
+    // 「あとでやる」から長押しで運び込めるよう、今日以降の日は空でも置き場（#untimedList）を用意する
+    const carried=untimed.filter(x=>x.t.carryOf), rest=untimed.filter(x=>!x.t.carryOf), droppable=sel>=td;
+    if(untimed.length||droppable) h+='<div class="lbl'+(untimed.length?'':' lbl-drop')+'">時間指定なし</div>'+carried.map(x=>cardHtml(x.t,{})).join('');
+    if(rest.length||droppable) h+='<div class="sortable" id="untimedList">'+rest.map(x=>cardHtml(x.t,{virtual:x.v,sortable:!x.v})).join('')+'</div>';
   }
   $('sched').innerHTML=h;
   // inbox
@@ -436,6 +437,12 @@ $('fDel').onclick=()=>{if(S.editing){softDelete(S.editing);closeOv('editOv');}};
     if(Math.abs(root.scrollTop-drag.st)>2||Math.abs(c.getBoundingClientRect().top-drag.top0)>2){cancel();return;}
     drag.active=true; drag.ay=drag.lastY; c.classList.remove('pressing'); c.classList.add('dragging');
     const r=c.getBoundingClientRect(); drag.grabOff=drag.y-r.top; drag.ty=0;
+    drag.origin=drag.list.id;
+    if(drag.origin==='ilist'&&$('untimedList')){
+      const hd=$('inboxHd'), before=hd.getBoundingClientRect().top;
+      document.querySelector('.app').classList.add('dnd');
+      root.scrollTop+=hd.getBoundingClientRect().top-before;   // 置き場が出た分だけずらして、指の下のカードが動かないようにする
+    }
     try{c.setPointerCapture(drag.pid);}catch(_){}
     try{navigator.vibrate&&navigator.vibrate(10);}catch(_){}
     follow();
@@ -447,7 +454,7 @@ $('fDel').onclick=()=>{if(S.editing){softDelete(S.editing);closeOv('editOv');}};
   }
   function animY(el){try{const t=getComputedStyle(el).transform;return t&&t!=='none'?new DOMMatrixReadOnly(t).m42:0;}catch(_){return 0;}}
   function flipMove(fn){ // animate the other cards into their new places
-    const others=[...drag.list.querySelectorAll('.card:not(.dragging)')];
+    const others=[...root.querySelectorAll('.sortable .card:not(.dragging)')];
     const first=new Map(others.map(el=>[el,el.getBoundingClientRect().top]));
     fn();
     others.forEach(el=>{
@@ -481,13 +488,24 @@ $('fDel').onclick=()=>{if(S.editing){softDelete(S.editing);closeOv('editOv');}};
   });
   // 指の位置に合わせて、つかんでいるカードの置き場所を決める
   function place(){
+    // 「あとでやる」から持ち上げたカードは、見出しより上に運ぶと表示中の日の「時間指定なし」へ入る
+    const zone=$('untimedList');
+    if(drag.origin==='ilist'&&zone){
+      const hdTop=$('inboxHd').getBoundingClientRect().top;
+      const want=drag.lastY<hdTop?zone:$('ilist');
+      if(want!==drag.list) drag.list=want;
+    }
     const list=drag.list, cards=[...list.querySelectorAll('.card:not(.dragging):not(.virtual)')];
     // compare against where cards really sit (ignore their in-flight slide animation)
     let before=null;
     const dh=drag.card.offsetHeight, cy=drag.lastY-drag.grabOff+dh/2;   // center of the card being dragged
     for(const c of cards){const b=c.getBoundingClientRect(), top=b.top-animY(c);if(cy<top+b.height/2){before=c;break;}}
     if(before){if(drag.card.nextSibling!==before) flipMove(()=>list.insertBefore(drag.card,before));}
-    else{const last=cards[cards.length-1];if(last&&last.nextSibling!==drag.card) flipMove(()=>last.after(drag.card));}
+    else{
+      const last=cards[cards.length-1];
+      if(last){ if(last.nextSibling!==drag.card) flipMove(()=>last.after(drag.card)); }
+      else if(drag.card.parentNode!==list){ const v=list.querySelector('.card.virtual'); flipMove(()=>list.insertBefore(drag.card,v)); }
+    }
     follow();
   }
   // 画面の上端・下端に指を置いている間は、止めていても自動でスクロールし続ける
@@ -516,11 +534,11 @@ $('fDel').onclick=()=>{if(S.editing){softDelete(S.editing);closeOv('editOv');}};
   root.addEventListener('scroll',()=>{if(drag&&!drag.active&&Math.abs(root.scrollTop-drag.st)>2)cancel();},{passive:true});
   document.addEventListener('contextmenu',e=>{if(e.target.closest&&e.target.closest('.sortable .card'))e.preventDefault();});
   function release(){S.dragBusy=false;if(S.renderPending)render();}
-  function cancel(){ if(asRaf){cancelAnimationFrame(asRaf);asRaf=0;} if(!drag) return; clearTimeout(drag.timer); drag.card.classList.remove('pressing','dragging'); drag.card.style.transform=''; drag=null; release(); }
+  function cancel(){ if(asRaf){cancelAnimationFrame(asRaf);asRaf=0;} document.querySelector('.app').classList.remove('dnd'); if(!drag) return; clearTimeout(drag.timer); drag.card.classList.remove('pressing','dragging'); drag.card.style.transform=''; drag=null; release(); }
   function end(e){
     if(!drag||(e&&e.pointerId!==drag.pid)) return;
     clearTimeout(drag.timer); if(asRaf){cancelAnimationFrame(asRaf);asRaf=0;}
-    const d=drag; drag=null;
+    const d=drag; drag=null; document.querySelector('.app').classList.remove('dnd');
     d.card.classList.remove('pressing');
     if(!d.active){release();return;}
     suppressClick=true; setTimeout(()=>suppressClick=false,300);
@@ -530,7 +548,16 @@ $('fDel').onclick=()=>{if(S.editing){softDelete(S.editing);closeOv('editOv');}};
       d.card.classList.remove('dragging'); d.card.style.transition='';
       if(d.moved){
         const ids=[...d.list.querySelectorAll('.card:not(.virtual)')].map(c=>c.dataset.id);
-        if(d.list.id==='ilist'){
+        if(d.origin==='ilist'&&d.list.id==='untimedList'){
+          // 「あとでやる」→ 表示中の日の「時間指定なし」へ
+          const id=d.card.dataset.id, t=S.tasks[id];
+          if(t){
+            const before=plain(t), u=plain(t);
+            u.date=S.sel; u.time=null; delete u.rolledFrom; persist(u);
+            ids.forEach((x,i)=>{const k=S.tasks[x];if(k&&k.dayOrder!==i){const v=plain(k);v.dayOrder=i;persist(v);}});
+            toast(fmtMD(S.sel)+'の予定にしました',()=>persist(before));
+          }
+        }else if(d.list.id==='ilist'){
           const full=Object.values(S.tasks).filter(t=>t.status==='open'&&!t.date).sort((a,b)=>(a.order||0)-(b.order||0));
           const slots=full.map(t=>ids.includes(t.id)?null:t.id); let k=0;
           const merged=slots.map(x=>x===null?ids[k++]:x);
