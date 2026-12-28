@@ -96,6 +96,11 @@ function cleanTask(t){
     if(r&&typeof r==='object'&&okDate(r.date)) t.rolledFrom={date:r.date,time:okTime(r.time)?r.time.padStart(5,'0'):null};
     else delete t.rolledFrom;
   }
+  // 持ち越し分（前日分）：元のタスクと日付がそろっていなければ、ふつうのタスクとして扱う（タスク自体は消さない）
+  if(has('carryOf')||has('carryDate')||has('carryTime')){
+    if(typeof t.carryOf==='string'&&t.carryOf&&okDate(t.carryDate)) t.carryTime=okTime(t.carryTime)?t.carryTime.padStart(5,'0'):null;
+    else{delete t.carryOf;delete t.carryDate;delete t.carryTime;}
+  }
   ['createdAt','updatedAt','doneAt','repeatOf'].forEach(k=>{if(has(k)&&typeof t[k]!=='string')delete t[k];});
   return t;
 }
@@ -103,7 +108,7 @@ function cleanTask(t){
 /* ---------- state ---------- */
 const S={tasks:{},sel:today(),tag:null,inboxOpen:true,histMode:'done',calMonth:null,editing:null,today:today()};
 function cacheLocal(){try{localStorage.setItem(LS_KEY,JSON.stringify(Object.values(S.tasks)));}catch(e){showNote('この端末に保存できませんでした。空き容量を確認してください。');}}
-function loadLocal(){try{const a=JSON.parse(localStorage.getItem(LS_KEY)||'[]');a.forEach(t=>{if(t&&t.id)S.tasks[t.id]=t;});}catch(e){}}
+function loadLocal(){try{const a=JSON.parse(localStorage.getItem(LS_KEY)||'[]');a.forEach(t=>{if(t&&t.id)S.tasks[t.id]=cleanTask(t);});}catch(e){}}
 function plain(t){return JSON.parse(JSON.stringify(t));}
 // 正本はこの端末の中だけ。変更があるたびに保存し、控え置き場（GAS）への送信を予約する
 function persist(t){
